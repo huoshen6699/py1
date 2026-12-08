@@ -1,492 +1,486 @@
 # -*- coding: utf-8 -*-
 import base64
-import hashlib
-import hmac
 import json
 import random
 import re
-import string
 import time
-import urllib.parse
-import urllib.request
 import uuid
-import http.client
-from Crypto.Cipher import AES, PKCS1_v1_5
-from Crypto.PublicKey import RSA
-from Crypto.Util.Padding import pad, unpad
 
 try:
-    from base.spider import Spider as _Base
+    import requests
 except Exception:
-    class _Base:
+    requests = None
+
+try:
+    from Crypto.Cipher import AES, PKCS1_v1_5
+    from Crypto.PublicKey import RSA
+    from Crypto.Util.Padding import pad, unpad
+except Exception:
+    AES = PKCS1_v1_5 = RSA = None
+
+try:
+    from base.spider import Spider as BaseSpider
+except Exception:
+    class BaseSpider(object):
         pass
 
-HOST = '122.228.193.211'
-PORT = 18008
-PUB1 = 'MIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQCduNEnfxGaLuQRk5ABzXHhPV43zi00sCHjLo8BYc+Wi6xXm2b4v0i28Sq4WlNCKhseft9fz8kO/qLr6/022o1RcuOU7e4GFL3U9WnNODwRBYSYWd+K8nqpI/tAUDmZEBGRWqjrc7x6aMl3A+xpnWkLbPCLsuhbuuUE3tv09oeOpwIDAQAB'
-NATIVE = b'ed5fdsgucxumegqa'
-DATAIV = b'OC1A06E197EF10CF3F6058CA7A803B5E'
-DATAKEY = b'S0VNDTJHOFHHCNMRAW5IV2TOS2PBPQ=='
-UA = 'okhttp/3.12.1'
-_RSA = PKCS1_v1_5.new(RSA.import_key(base64.b64decode(PUB1)))
-UDID = uuid.uuid4().hex.upper()
 
-CATES = [('剧集', '2', 'c'), ('电影', '1', 'c'), ('综艺', '3', 'c'),
-         ('动漫', '4', 'c'), ('短剧', '5', 'c'),
-         ('4K专区', '117', 't'), ('奈飞专区', '115', 't')]
-CATE_BY_ID = {t[1]: (t[0], t[2]) for t in CATES}
-DEAD_LINES = ('youku',)
-TAG_TYPES = {'117': ('1', '2'), '115': ('2',)}
-TAG_MARK = {'117': ('4K',), '115': ('美剧', '韩国', '日本', '欧美', '英剧', '美国')}
-RR_API = 'api.rrmj.plus'
-RR_SS = b'ES513W0B1CsdUrR13Qk5EgDAKPeeKZY'
-RR_DK = b'3b744389882a4067'
-RR_IV = b'b1da7878016e4e2b'
-RR_REF = 'https://mh.yichengwlkj.com/'
-RR_UA = ('Mozilla/5.0 (Linux; Android 16; PJX110) AppleWebKit/537.36 '
-         '(KHTML, like Gecko) Chrome/130.0.0.0 Mobile Safari/537.36')
-FILTERS = {}
-for _t in CATES:
-    if _t[2] == 'c':
-        FILTERS[_t[1]] = [{'key': 'vodOrderBy', 'name': '排序',
-                           'value': [{'n': '最新', 'v': '最新'},
-                                     {'n': '最热', 'v': '最热'},
-                                     {'n': '评分', 'v': '评分'}]}]
-FILTERS['117'] = [{'key': 'grp', 'name': '分组',
-                   'value': [{'n': '全部', 'v': ''},
-                             {'n': '4K大片', 'v': '4K大片'},
-                             {'n': '4K好剧', 'v': '4K好剧'}]}]
-FILTERS['115'] = [{'key': 'area', 'name': '地区',
-                   'value': [{'n': '精选', 'v': ''},
-                             {'n': '美剧', 'v': '美国'},
-                             {'n': '韩剧', 'v': '韩国'},
-                             {'n': '日剧', 'v': '日本'},
-                             {'n': '英剧', 'v': '英国'}]},
-                  {'key': 'vodOrderBy', 'name': '排序',
-                   'value': [{'n': '最新', 'v': '最新'},
-                             {'n': '最热', 'v': '最热'}]}]
+class Spider(BaseSpider):
+    CONFIG = {
+        "appName": "小苹果",
+        "publicKey": "MIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQCduNEnfxGaLuQRk5ABzXHhPV43zi00sCHjLo8BYc+Wi6xXm2b4v0i28Sq4WlNCKhseft9fz8kO/qLr6/022o1RcuOU7e4GFL3U9WnNODwRBYSYWd+K8nqpI/tAUDmZEBGRWqjrc7x6aMl3A+xpnWkLbPCLsuhbuuUE3tv09oeOpwIDAQAB",
+        "dataKey": "S0VNDTJHOFHHCNMRAW5IV2TOS2PBPQ==",
+        "dataIv": "OC1A06E197EF10CF3F6058CA7A803B5E",
+        "pkg": "com.juechufsh.android.xpg1",
+        "host": "",
+        "site": "https://xpgandroid03-1372779881.cos.ap-beijing.myqcloud.com/app_xpg_android.txt",
+        "version": "1.0.0.3",
+        "decrypt": "0"
+    }
 
-def _rnd(n):
-    return ''.join(random.choices(string.ascii_letters + string.digits, k=n))
-
-def _varint(n):
-    b = b''
-    while True:
-        x = n & 0x7f
-        n >>= 7
-        if n:
-            b += bytes([x | 0x80])
-        else:
-            return b + bytes([x])
-
-def _f(num, wire, payload):
-    t = _varint((num << 3) | wire)
-    if wire == 2:
-        return t + _varint(len(payload)) + payload
-    return t + payload
-
-def _pb(buf):
-    out, i, n = [], 0, len(buf)
-    while i < n:
-        try:
-            tag = 0
-            sh = 0
-            while True:
-                b = buf[i]
-                i += 1
-                tag |= (b & 0x7f) << sh
-                sh += 7
-                if not b & 0x80:
-                    break
-            fn, wt = tag >> 3, tag & 7
-            if wt == 0:
-                v = 0
-                sh = 0
-                while True:
-                    b = buf[i]
-                    i += 1
-                    v |= (b & 0x7f) << sh
-                    sh += 7
-                    if not b & 0x80:
-                        break
-                out.append((fn, wt, v))
-            elif wt == 2:
-                ln = 0
-                sh = 0
-                while True:
-                    b = buf[i]
-                    i += 1
-                    ln |= (b & 0x7f) << sh
-                    sh += 7
-                    if not b & 0x80:
-                        break
-                out.append((fn, wt, buf[i:i + ln]))
-                i += ln
-            elif wt == 5:
-                out.append((fn, wt, buf[i:i + 4]))
-                i += 4
-            elif wt == 1:
-                out.append((fn, wt, buf[i:i + 8]))
-                i += 8
-            else:
-                break
-        except Exception:
-            break
-    return out
-
-def _txt(b):
-    try:
-        return b.decode('utf-8', 'replace')
-    except Exception:
-        return ''
-
-def _flat(g):
-    m = {}
-    for fn, wt, v in _pb(g):
-        if wt == 0:
-            m[fn] = v
-        elif wt == 2:
-            m[fn] = _txt(v)
-    return m
-
-def _pics(s):
-    return re.findall(r'https?://[^\x00-\x20"\']+', s or '')
-
-def _card(m):
-    vid = str(m.get(3, ''))
-    if not vid or not m.get(5):
-        return None
-    p = _pics(m.get(2, ''))
-    return {'vod_id': vid, 'vod_name': m.get(5, ''),
-            'vod_pic': p[0] if p else '',
-            'vod_remarks': m.get(13, '') or m.get(26, '')}
-
-class Spider(_Base):
     def getName(self):
-        return '小苹果'
+        return "小苹果"
 
-    def init(self, extend=''):
-        return
-
-    def _pd(self, ts):
-        r16 = base64.b64encode(_rnd(12).encode()).decode()
-        sig = base64.b64encode(_RSA.encrypt((str(ts) + r16 + '1003').encode())).decode()
-        b = base64.b64encode(AES.new(DATAIV, AES.MODE_ECB).encrypt(
-            pad((str(ts) + r16).encode(), 16))).decode()
-        J = {'country': 'CN', 'vName': '1.0.0.3', 'cpuId': '', 'young': 0,
-             'facturer': 'OnePlus', 'pkg': 'com.juechufsh.android.xpg1',
-             'uuid': UDID, 'resolution': '1080x2256',
-             'mac': '02%3A00%3A00%3A00%3A00%3A00', 'sig': sig, 'abid': '2557',
-             'model': 'PJX110', 'plat': 'android', 'udid': UDID, 'dpi': '480',
-             'net': '1', 'lang': 'zh', 'random_str': r16, 'brand': 'OnePlus',
-             'timestamp': ts, 'density': '3.0',
-             'appName': '%E5%B0%8F%E8%8B%B9%E6%9E%9C%E5%BD%B1%E8%A7%86',
-             'cpu': 'arm64-v8a', 'chid': '10000', 'carrier': '%E8%81%94%E9%80%9A',
-             'sig2': b[:8], 'v': 1, 'sig3': b[8:], 'tenantId': 'xpg',
-             '_vOsCode': '36', 'vOs': '16', 'vApp': '1003', 'device': 0,
-             'androidID': UDID[:16].lower()}
-        return AES.new(NATIVE, AES.MODE_CBC, NATIVE).encrypt(
-            pad(json.dumps(J, separators=(',', ':')).encode(), 16)).hex()
-
-    def _headers(self, ts):
-        return {'User-Agent': UA, 'Cache-Control': 'no-cache',
-                'Accept': 'application/x-protobuf',
-                'Content-Type': 'application/x-protobuf',
-                'publicParams': json.dumps({'paramsData': self._pd(ts)},
-                                           separators=(',', ':'))}
-
-    def _body(self, kvs, ts):
-        f8 = _rnd(8)
-        sb = '&'.join('%s=%s' % (k, v) for k, v in kvs.items() if str(v))
-        aes = f8 + base64.b64encode(AES.new(DATAKEY, AES.MODE_ECB).encrypt(
-            pad((sb + str(ts)).encode(), 16))).decode()
-        return (_f(1, 2, aes[:20].encode()) + _f(2, 2, aes[20:].encode()) +
-                _f(3, 2, _rnd(20).encode()) + _f(4, 0, _varint(ts)) +
-                _f(5, 2, f8.encode()))
-
-    def _req(self, method, ep, body=None):
-        try:
-            ts = int(time.time() * 1000)
-            conn = http.client.HTTPConnection(HOST, PORT, timeout=20)
-            conn.request(method, ep, body=body, headers=self._headers(ts))
-            r = conn.getresponse()
-            d = r.read()
-            conn.close()
-            return d
-        except Exception:
-            return b''
-
-    def _get(self, ep):
-        return self._req('GET', ep)
-
-    def _post(self, ep, kvs):
-        return self._req('POST', ep, self._body(kvs, int(time.time() * 1000)))
-
-    def _data(self, raw):
-        for fn, wt, v in _pb(raw):
-            if fn == 3 and wt == 2:
-                return v
-        return b''
-
-    def _v5list(self, raw):
-        vids = []
-        seen = set()
-        for fn, wt, g in _pb(self._data(raw)):
-            if fn == 1 and wt == 2:
-                c = _card(_flat(g))
-                if c and c['vod_id'] not in seen:
-                    seen.add(c['vod_id'])
-                    vids.append(c)
-        return vids
-
-    def _v4list(self, raw, grp=''):
-        vids = []
-        seen = set()
-        for fn, wt, g in _pb(self._data(raw)):
-            if fn == 31 and wt == 2:
-                gname = ''
-                items = []
-                for f2, w2, item in _pb(g):
-                    if f2 == 1 and w2 == 2:
-                        gname = _txt(item)
-                    elif f2 == 5 and w2 == 2:
-                        items.append(item)
-                if grp and gname != grp:
-                    continue
-                for item in items:
-                    c = _card(_flat(item))
-                    if c and c['vod_id'] not in seen:
-                        seen.add(c['vod_id'])
-                        vids.append(c)
-        return vids
-
-    def homeContent(self, filter):
-        return {'class': [{'type_id': t[1], 'type_name': t[0]} for t in CATES],
-                'filters': FILTERS}
-
-    def homeVideoContent(self):
-        return {'list': self._v4list(
-            self._get('/api/proto/v4/tag/list/detail?pagesize=21&id=117&page=1'))}
-
-    def categoryContent(self, tid, pg, filter, extend):
-        page = int(pg) if str(pg).isdigit() else 1
-        mode = CATE_BY_ID.get(str(tid), ('', 'c'))[1]
-        ex = extend or {}
-        try:
-            if mode == 't':
-                if str(tid) == '117':
-                    vids = self._v4list(self._get(
-                        '/api/proto/v4/tag/list/detail?pagesize=21&id=%s&page=1'
-                        % tid), ex.get('grp', ''))
-                elif str(tid) == '115':
-                    area = ex.get('area', '')
-                    if area:
-                        r = self._post('/api/proto/v5/drama/category',
-                                       {'pagesize': '21', 'typeId1': '2',
-                                        'page': str(page), 'vodArea': area,
-                                        'vodOrderBy': ex.get('vodOrderBy', '最新')})
-                        vids = self._v5list(r)
-                    elif page == 1:
-                        vids = self._v4list(self._get(
-                            '/api/proto/v4/tag/list/detail?pagesize=21&id=%s&page=1'
-                            % tid))
-                    else:
-                        areas = ('美国', '韩国', '日本', '英国')
-                        a = areas[(page - 2) % len(areas)]
-                        p2 = (page - 2) // len(areas) + 1
-                        r = self._post('/api/proto/v5/drama/category',
-                                       {'pagesize': '21', 'typeId1': '2',
-                                        'page': str(p2), 'vodArea': a,
-                                        'vodOrderBy': '最新'})
-                        vids = self._v5list(r)
-                else:
-                    vids = self._v4list(self._get(
-                        '/api/proto/v4/tag/list/detail?pagesize=21&id=%s&page=%d'
-                        % (tid, page)))
-            else:
-                kvs = {'pagesize': '21', 'typeId1': str(tid), 'page': str(page),
-                       'vodOrderBy': ex.get('vodOrderBy', '最新')}
-                vids = self._v5list(self._post('/api/proto/v5/drama/category', kvs))
-            pc = 1 if str(tid) == '117' else 9999
-            return {'list': vids, 'page': page, 'pagecount': pc, 'limit': 21,
-                    'total': len(vids) if pc == 1 else 999999}
-        except Exception:
-            return {'list': [], 'page': page, 'pagecount': 0, 'limit': 21,
-                    'total': 0}
-
-    def searchContent(self, key, quick, pg='1'):
-        page = int(pg) if str(pg).isdigit() else 1
-        try:
-            vids = self._v5list(self._post('/api/proto/v5/drama/search',
-                                           {'searchKeys': key, 'page': str(page),
-                                            'pagesize': '21'}))
-            return {'list': vids, 'page': page, 'pagecount': 9999, 'limit': 21,
-                    'total': 999999}
-        except Exception:
-            return {'list': [], 'page': page, 'pagecount': 0, 'limit': 21,
-                    'total': 0}
-
-    def detailContent(self, ids):
-        try:
-            data = self._data(self._post('/api/proto/v5/drama/getDetail',
-                                         {'id': ids[0]}))
-            if not data:
-                return {'list': []}
-            head = {}
-            eps = []
-            pic = ''
-            for fn, wt, v in _pb(data):
-                if fn == 29 and wt == 2:
-                    eps.append(_flat(v))
-                elif wt == 2:
-                    if fn == 2:
-                        p = _pics(_txt(v))
-                        pic = p[1] if len(p) > 1 else (p[0] if p else '')
-                    elif fn in (5, 6, 9, 12, 15, 25, 26):
-                        head[fn] = _txt(v)
-                elif wt == 0 and fn == 18:
-                    head[18] = str(v)
-            line = {}
-            order = []
-            for e in eps:
-                src = e.get(9) or 'Ksvideo'
-                if any(d in src for d in DEAD_LINES):
-                    continue
-                tok = e.get(4) or ''
-                if not tok:
-                    continue
-                q = e.get(10) or ''
-                nm = ('%s·%s' % (src, q)) if q else src
-                if nm not in line:
-                    line[nm] = []
-                    order.append(nm)
-                b64 = base64.b64encode(json.dumps(
-                    {'f': src, 'u': tok}, separators=(',', ':')).encode()).decode()
-                line[nm].append('%s$%s' % (e.get(3) or str(len(line[nm]) + 1), b64))
-            if not order:
-                return {'list': []}
-            return {'list': [{'vod_id': ids[0], 'vod_name': head.get(9, ''),
-                              'vod_pic': pic, 'vod_year': head.get(18, ''),
-                              'vod_area': head.get(5, ''),
-                              'vod_remarks': head.get(26, ''),
-                              'vod_actor': head.get(25, ''),
-                              'vod_director': head.get(12, ''),
-                              'vod_content': head.get(6, ''),
-                              'vod_play_from': '$$$'.join(order),
-                              'vod_play_url': '$$$'.join(
-                                  '#'.join(line[k]) for k in order)}]}
-        except Exception:
-            return {'list': []}
-
-    def _vuu(self, pf, pu):
-        raw = self._post('/api/proto/v5/videoUsableUrl',
-                         {'vodPlayFrom': urllib.parse.quote(pf),
-                          'playUrl': urllib.parse.quote(pu, safe='')})
-        data = self._data(raw)
-        if not data:
-            return ''
-        m = re.search(rb'https?://[^\x00-\x20"\']+', data)
-        return m.group(0).decode('utf-8', 'replace') if m else ''
-
-    def _rr_call(self, path, params):
-        try:
-            ts = int(time.time() * 1000)
-            dev = uuid.uuid4().hex
-            qs = '&'.join('%s=%s' % (k, params[k]) for k in sorted(params))
-            s = 'GET\naliId:%s\nct:web_applet\ncv:1.0.0\nt:%s\n%s?%s' % (
-                dev, ts, path, qs)
-            sg = base64.b64encode(hmac.new(RR_SS, s.encode(),
-                                           hashlib.sha256).digest()).decode()
-            req = urllib.request.Request(
-                'https://%s%s?%s' % (RR_API, path, qs),
-                headers={'x-ca-sign': sg, 't': str(ts), 'aliId': dev,
-                         'umid': dev, 'deviceId': dev, 'clientVersion': '1.0.0',
-                         'cv': '1.0.0', 'clientType': 'web_applet',
-                         'ct': 'web_applet', 'uet': '9', 'User-Agent': RR_UA,
-                         'Origin': RR_REF[:-1], 'Referer': RR_REF})
-            body = urllib.request.urlopen(req, timeout=20).read()
+    def init(self, extend=""):
+        self.cfg = dict(self.CONFIG)
+        if isinstance(extend, dict):
+            self.cfg.update(extend)
+        elif isinstance(extend, str) and extend.strip():
             try:
-                return json.loads(unpad(AES.new(RR_DK, AES.MODE_ECB).decrypt(
-                    base64.b64decode(body)), 16).decode())
+                self.cfg.update(json.loads(extend))
             except Exception:
-                return json.loads(body.decode('utf-8', 'replace'))
-        except Exception:
-            return {}
+                pass
 
-    def _rrsp(self, pu):
-        try:
-            did = re.search(r'/drama/(\d+)', pu).group(1)
-            mm = re.search(r'episodeNo=(\d+)', pu)
-            eno = int(mm.group(1)) if mm else 1
-            pg = self._rr_call('/m-station/drama/page',
-                               {'hsdrOpen': 0, 'isAgeLimit': 0, 'dramaId': did,
-                                'pageNum': 1, 'pageSize': 200})
-            eps = ((pg.get('data') or {}).get('episodeList') or [])
-            sid = ''
-            for e in eps:
-                if int(e.get('episodeNo') or 0) == eno:
-                    sid = e.get('sid')
-                    break
-            if not sid and eps:
-                sid = eps[0].get('sid')
-            if not sid:
-                return ''
-            last = ''
-            for _ in range(8):
-                for q in ('HD', 'SD'):
-                    pl = self._rr_call('/m-station/drama/play',
-                                       {'hsdrOpen': 0, 'dramaId': did,
-                                        'episodeSid': sid, 'quality': q,
-                                        'hevcOpen': 0, 'tria4k': 0})
-                    pd = pl.get('data') or {}
-                    m3 = pd.get('m3u8') or {}
-                    ns = pd.get('newSign') or ''
-                    if not m3.get('url') or len(ns) < 20:
-                        continue
-                    u = unpad(AES.new(ns[4:20].encode(), AES.MODE_CBC,
-                                      RR_IV).decrypt(
-                        base64.b64decode(m3['url'])), 16).decode()
-                    if 'auth_key=' in u:
-                        return u
-                    last = u
-            return last
-        except Exception:
-            return ''
+        self.host = str(self.cfg.get("host", "")).rstrip("/")
+        self.public_key = str(self.cfg.get("publicKey", ""))
+        self.dynamic_key = ""
+        self.data_key = str(self.cfg.get("dataKey", ""))
+        self.data_iv = str(self.cfg.get("dataIv", ""))
+        self.common_key = "ed5fdsgucxumegqa"
+        self.session = requests.Session() if requests else None
 
-    def playerContent(self, flag, id, vipFlags):
-        hdr = {'User-Agent': UA}
-        try:
-            j = json.loads(base64.b64decode(id + '=' * (-len(id) % 4)).decode())
-            pf, pu = j.get('f', ''), j.get('u', '')
-            if pf == 'RRSP' or 'yichengwlkj.com' in pu:
-                u = self._rrsp(pu)
-                if u:
-                    return {'parse': 0, 'url': u,
-                            'header': {'User-Agent': RR_UA, 'Referer': RR_REF}}
-                return {'parse': 0, 'url': '', 'header': hdr}
-            url = self._vuu(pf, pu) or pu
-            if not url.startswith('http'):
-                return {'parse': 0, 'url': '', 'header': hdr}
-            if 'response-content-disposition' in url or '.mp4?' in url:
-                return {'parse': 0, 'url': url, 'header': hdr}
-            if re.search(r'\.(m3u8|mp4|mkv|flv|ts|m4s)(\?|$)|\.mp4', url):
-                return {'parse': 0, 'url': url, 'header': hdr}
-            if re.search(r'/m3u8/|/hls/|m3u8\?|/api/(banyun|gongyou)', url):
-                sep = '&' if '?' in url else '?'
-                return {'parse': 0, 'url': url + sep + 'ext=.m3u8',
-                        'header': hdr}
-            return {'parse': 1, 'url': url, 'header': hdr}
-        except Exception:
-            return {'parse': 0, 'url': '', 'header': hdr}
+        site = str(self.cfg.get("site", ""))
+        if site and self.session and not self.host:
+            try:
+                obj = self.session.get(site, timeout=12).json()
+                domain = str(obj.get("domain", "")).strip().rstrip("/")
+                if domain:
+                    self.host = domain
+            except Exception:
+                pass
+
+        if self.host:
+            try:
+                self._load_dynamic_key()
+            except Exception:
+                self.dynamic_key = ""
 
     def isVideoFormat(self, url):
-        u = url or ''
-        if re.search(r'\.(m3u8|mp4|mkv|flv|ts|m4s|avi|mov)(\?|$)', u):
-            return True
-        return bool(re.search(r'/m3u8/|/hls/|\.mp4|m3u8\?', u))
+        return bool(re.search(r"(?i)\.(?:mp4|m3u8|flv|mkv|avi|ts|mov|mpd|m4a|wmv)(?:\?.*)?$", str(url)))
 
     def manualVideoCheck(self):
         return False
 
+    @staticmethod
+    def _varint(value):
+        value = int(value)
+        out = bytearray()
+        while value > 0x7f:
+            out.append((value & 0x7f) | 0x80)
+            value >>= 7
+        out.append(value)
+        return bytes(out)
+
+    @classmethod
+    def _pb_int(cls, field, value):
+        return cls._varint(field << 3) + cls._varint(value)
+
+    @classmethod
+    def _pb_bytes(cls, field, value):
+        if isinstance(value, str):
+            value = value.encode("utf-8")
+        return cls._varint((field << 3) | 2) + cls._varint(len(value)) + value
+
+    @staticmethod
+    def _read_varint(data, pos):
+        value = 0
+        shift = 0
+        while pos < len(data):
+            b = data[pos]
+            pos += 1
+            value |= (b & 0x7f) << shift
+            if not b & 0x80:
+                return value, pos
+            shift += 7
+            if shift > 70:
+                raise ValueError("bad protobuf varint")
+        raise ValueError("truncated protobuf varint")
+
+    @classmethod
+    def _pb_parse(cls, data):
+        fields = {}
+        pos = 0
+        while pos < len(data):
+            key, pos = cls._read_varint(data, pos)
+            field, wire = key >> 3, key & 7
+            if wire == 0:
+                value, pos = cls._read_varint(data, pos)
+            elif wire == 1:
+                value = data[pos:pos + 8]
+                pos += 8
+            elif wire == 2:
+                size, pos = cls._read_varint(data, pos)
+                value = data[pos:pos + size]
+                pos += size
+            elif wire == 5:
+                value = data[pos:pos + 4]
+                pos += 4
+            else:
+                raise ValueError("unsupported protobuf wire type: %s" % wire)
+            fields.setdefault(field, []).append(value)
+        return fields
+
+    @staticmethod
+    def _first(fields, number, default=b""):
+        values = fields.get(number)
+        return values[0] if values else default
+
+    @staticmethod
+    def _text(value):
+        if isinstance(value, bytes):
+            return value.decode("utf-8", "ignore")
+        return str(value or "")
+
+    @staticmethod
+    def _random(length):
+        chars = "1234567890ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+        return "".join(random.choice(chars) for _ in range(max(0, length - 1))) + "="
+
+    @staticmethod
+    def _check_crypto():
+        if AES is None or RSA is None:
+            raise RuntimeError("缺少 pycryptodome")
+
+    @classmethod
+    def _aes_encrypt_ecb(cls, text, key):
+        cls._check_crypto()
+        cipher = AES.new(key.encode("utf-8"), AES.MODE_ECB)
+        return base64.b64encode(cipher.encrypt(pad(text.encode("utf-8"), AES.block_size))).decode("utf-8")
+
+    @classmethod
+    def _aes_decrypt_ecb(cls, text, key):
+        cls._check_crypto()
+        raw = base64.b64decode(text)
+        cipher = AES.new(key.encode("utf-8"), AES.MODE_ECB)
+        return unpad(cipher.decrypt(raw), AES.block_size).decode("utf-8", "ignore")
+
+    @classmethod
+    def _aes_encrypt_cbc_hex(cls, text, key):
+        cls._check_crypto()
+        key_b = key.encode("utf-8")
+        cipher = AES.new(key_b, AES.MODE_CBC, iv=key_b)
+        return cipher.encrypt(pad(text.encode("utf-8"), AES.block_size)).hex()
+
+    @classmethod
+    def _rsa_encrypt(cls, text, public_key_b64):
+        cls._check_crypto()
+        der = base64.b64decode(public_key_b64)
+        key = RSA.import_key(der)
+        return base64.b64encode(PKCS1_v1_5.new(key).encrypt(text.encode("utf-8"))).decode("utf-8")
+
+    def _device(self):
+        uid = uuid.uuid4().hex.upper()
+        version = str(self.cfg.get("version", ""))
+        return {
+            "country": "CN", "vName": version, "cpuId": "MT6893Z%2FCZA", "young": 0,
+            "facturer": "Xiaomi", "pkg": self.cfg.get("pkg", ""), "uuid": uid,
+            "resolution": "1080x2272", "mac": "02%3A00%3A00%3A00%3A00%3A00", "abid": "397",
+            "model": "M2012K11AC", "plat": "android", "udid": uid, "dpi": "440", "net": "1",
+            "lang": "zh", "brand": "Xiaomi", "density": "2.75", "appName": self.cfg.get("appName", "小苹果"),
+            "cpu": "arm64-v8a", "chid": "10000", "carrier": "%E8%81%94%E9%80%9A",
+            "_vOsCode": 30, "vOs": "11", "v": 1, "tenantId": "",
+            "vApp": version.replace(".", ""), "device": 0, "androidID": uid.lower()[:16]
+        }
+
+    def _public_headers(self, protobuf=True):
+        key = self.dynamic_key or self.public_key
+        device = self._device()
+        timestamp = int(time.time() * 1000)
+        random_str = self._random(16)
+        vapp = device.get("vApp") or "1003"
+        device["sig"] = self._rsa_encrypt(str(timestamp) + random_str + vapp, key)
+        device["random_str"] = random_str
+        device["timestamp"] = timestamp
+        sig23 = self._aes_encrypt_ecb(str(timestamp) + random_str, self.data_iv)
+        device["sig2"] = sig23[:8]
+        device["sig3"] = sig23[8:]
+        params = self._aes_encrypt_cbc_hex(json.dumps(device, ensure_ascii=False, separators=(",", ":")), self.common_key)
+        ctype = "application/x-protobuf" if protobuf else "application/json; charset=utf-8"
+        accept = "application/x-protobuf" if protobuf else "application/json"
+        return {
+            "User-Agent": "okhttp/3.12.1", "Accept": accept, "Content-Type": ctype,
+            "publicParams": json.dumps({"paramsData": params}, ensure_ascii=False, separators=(",", ":"))
+        }
+
+    def _secure_body(self, params):
+        timestamp = int(time.time() * 1000)
+        random8 = self._random(8)
+        fake20 = self._random(20)
+        query = "&".join("%s=%s" % (k, v) for k, v in params.items() if v is not None and str(v) != "")
+        encrypted = random8 + self._aes_encrypt_ecb(query + str(timestamp), self.data_key)
+        return b"".join([
+            self._pb_bytes(1, encrypted[:20]), self._pb_bytes(2, encrypted[20:]),
+            self._pb_bytes(3, fake20), self._pb_int(4, timestamp), self._pb_bytes(5, random8)
+        ])
+
+    def _post(self, path, body):
+        if not self.session or not self.host:
+            raise RuntimeError("小苹果接口域名获取失败")
+        r = self.session.post(self.host + path, data=body, headers=self._public_headers(True), timeout=18)
+        r.raise_for_status()
+        return r.content
+
+    def _get_json(self, path):
+        if not self.session or not self.host:
+            raise RuntimeError("小苹果接口域名获取失败")
+        r = self.session.get(self.host + path, headers=self._public_headers(False), timeout=18)
+        r.raise_for_status()
+        return r.json()
+
+    def _api_data(self, raw):
+        return self._first(self._pb_parse(raw), 3, b"")
+
+    def _load_dynamic_key(self):
+        timestamp = int(time.time() * 1000)
+        random_str = self._random(16)
+        sign = self._rsa_encrypt(str(timestamp) + random_str, self.public_key)
+        body = b"".join([
+            self._pb_int(1, timestamp), self._pb_bytes(2, sign), self._pb_bytes(3, self._random(16)),
+            self._pb_bytes(4, random_str), self._pb_bytes(5, self._random(16))
+        ])
+        data = self._api_data(self._post("/api/v5/find/app/zone", body))
+        f = self._pb_parse(data)
+        self.dynamic_key = "".join(self._text(self._first(f, n)) for n in (2, 3, 4, 5))
+
+    def _parse_cover(self, raw):
+        f = self._pb_parse(raw)
+        return {"path": self._text(self._first(f, 1)), "thumb": self._text(self._first(f, 2))}
+
+    def _parse_drama(self, raw):
+        f = self._pb_parse(raw)
+        cover = self._parse_cover(self._first(f, 2, b"")) if self._first(f, 2, b"") else {}
+        return {
+            "vod_id": str(self._first(f, 3, 0)), "vod_name": self._text(self._first(f, 5)),
+            "vod_pic": cover.get("thumb") or cover.get("path", ""), "vod_remarks": self._text(self._first(f, 13)),
+            "vod_year": str(self._first(f, 14, "")), "vod_area": self._text(self._first(f, 1))
+        }
+
+    def _parse_drama_page(self, raw):
+        page = self._pb_parse(self._api_data(raw))
+        return [self._parse_drama(v) for v in page.get(1, [])]
+
+    def _parse_video(self, raw):
+        f = self._pb_parse(raw)
+        return {
+            "title": self._text(self._first(f, 2)), "path": self._text(self._first(f, 4)),
+            "source": self._text(self._first(f, 9)), "source_cn": self._text(self._first(f, 10))
+        }
+
+    def homeContent(self, filter):
+        try:
+            obj = self._get_json("/api/v3/drama/getCategory?orderBy=type_id")
+            classes, filters = [], {}
+            for item in obj.get("data") or []:
+                if str(item.get("name", "")) == "公告":
+                    continue
+                tid, name = str(item.get("id", "")), str(item.get("name", ""))
+                if not tid:
+                    continue
+                classes.append({"type_id": tid, "type_name": name})
+
+                fl = []
+                try:
+                    ext_obj = self._get_json("/api/ex/v3/drama/typeExtend?cate=" + tid)
+                    ext_data = ext_obj.get("data", {})
+                    if isinstance(ext_data, dict):
+                        mapping = [
+                            ("movieClass", "class", "类型"),
+                            ("area", "area", "地区"),
+                            ("lang", "lang", "语言"),
+                            ("year", "year", "年份"),
+                            ("extendSort", "extend_sort", "排序"),
+                        ]
+                        for src_key, dst_key, dst_name in mapping:
+                            value = ext_data.get(src_key, "")
+                            if value:
+                                vals = [x for x in str(value).split(",") if x]
+                                fl.append({"key": dst_key, "name": dst_name, "value": [{"n": x, "v": x} for x in vals]})
+                except Exception:
+                    pass
+
+                if not fl:
+                    raw_filter = item.get("converUrl") or ""
+                    try:
+                        ext = json.loads(raw_filter) if isinstance(raw_filter, str) else raw_filter
+                    except Exception:
+                        ext = {}
+                    for key in ("class", "lang", "area", "year", "extend_sort"):
+                        value = ext.get(key, "") if isinstance(ext, dict) else ""
+                        if value:
+                            vals = [x for x in str(value).split("|") if x]
+                            fl.append({"key": key, "name": key, "value": [{"n": x, "v": x} for x in vals]})
+
+                if fl:
+                    filters[tid] = fl
+            return {"class": classes, "filters": filters}
+        except Exception as e:
+            return {"class": [], "filters": {}, "error": str(e)}
+
+    def homeVideoContent(self):
+        videos = []
+        err_msg = ""
+        try:
+            obj = self._get_json("/api/ex/v3/security/tag/list")
+            raw_data = obj.get("data", "")
+            if isinstance(raw_data, (list, dict)):
+                arr = [raw_data] if isinstance(raw_data, dict) else raw_data
+            else:
+                data_str = str(raw_data) if raw_data else ""
+                arr = None
+                if data_str:
+                    try:
+                        arr = json.loads(data_str)
+                    except Exception:
+                        pass
+                # 小苹果 decrypt=0，跳过 AES 解密
+                if arr is None and str(self.cfg.get("decrypt", "0")) != "0" and data_str:
+                    try:
+                        decrypted = self._aes_decrypt_ecb(data_str, self.data_key)
+                        arr = json.loads(decrypted)
+                    except Exception:
+                        pass
+                if arr is None and str(self.cfg.get("decrypt", "0")) != "0" and data_str:
+                    try:
+                        decrypted1 = self._aes_decrypt_ecb(data_str, self.data_key)
+                        decrypted2 = self._aes_decrypt_ecb(decrypted1, self.data_iv)
+                        arr = json.loads(decrypted2)
+                    except Exception as e2:
+                        err_msg = "双层解密失败: " + str(e2)
+            if arr is None:
+                arr = []
+            for block in arr or []:
+                if not isinstance(block, dict):
+                    continue
+                if "vodList" in block:
+                    for vod in block.get("vodList") or []:
+                        self._append_vod(videos, vod)
+                    continue
+                for section in block.get("sections") or []:
+                    if not isinstance(section, dict):
+                        continue
+                    for vod in section.get("vodList") or []:
+                        self._append_vod(videos, vod)
+            if videos:
+                return {"list": videos}
+        except Exception as e:
+            err_msg = "推荐接口异常: " + str(e)
+        try:
+            home = self.homeContent(False)
+            classes = home.get("class", [])
+            if classes:
+                first_tid = classes[0].get("type_id", "")
+                if first_tid:
+                    cat = self.categoryContent(first_tid, "1", False, {})
+                    fallback = cat.get("list", [])
+                    if fallback:
+                        return {"list": fallback, "note": "首页推荐降级至分类内容"}
+        except Exception as e2:
+            err_msg += " | 降级也失败: " + str(e2)
+        return {"list": videos, "error": err_msg}
+
+    def _append_vod(self, videos, vod):
+        if not isinstance(vod, dict):
+            return
+        pic = ""
+        cover = vod.get("coverImage") or vod.get("cover") or {}
+        if isinstance(cover, dict):
+            pic = cover.get("path") or cover.get("thumb") or cover.get("url") or ""
+        elif isinstance(cover, str):
+            pic = cover
+        videos.append({
+            "vod_id": str(vod.get("id") or vod.get("vod_id") or ""),
+            "vod_name": str(vod.get("name") or vod.get("vod_name") or ""),
+            "vod_pic": pic,
+            "vod_remarks": str(vod.get("remark") or vod.get("vod_remarks") or "")
+        })
+
+    def categoryContent(self, tid, pg, filter, extend):
+        params = {
+            "pagesize": "21", "typeId1": str(tid), "page": str(pg),
+            "vodOrderBy": (extend or {}).get("extend_sort", "最新"),
+            "vodArea": (extend or {}).get("area", ""), "vodLang": (extend or {}).get("lang", ""),
+            "vodClass": (extend or {}).get("class", ""), "vodYear": (extend or {}).get("year", "")
+        }
+        try:
+            raw = self._post("/api/proto/v5/drama/list", self._secure_body(params))
+            videos = self._parse_drama_page(raw)
+            page = int(pg)
+            return {"list": videos, "page": page, "pagecount": page + (1 if len(videos) >= 21 else 0), "limit": 21, "total": 999999}
+        except Exception as e:
+            return {"list": [], "page": int(pg or 1), "pagecount": 1, "limit": 21, "total": 0, "error": str(e)}
+
+    def detailContent(self, ids):
+        try:
+            raw = self._post("/api/proto/v5/drama/getDetail", self._secure_body({"id": str(ids[0])}))
+            f = self._pb_parse(self._api_data(raw))
+            cover_raw = self._first(f, 2, b"")
+            cover = self._parse_cover(cover_raw) if cover_raw else {}
+            sources = {}
+            for item in f.get(29, []):
+                video = self._parse_video(item)
+                source = video["source_cn"] or "小苹果"
+                path = video["path"]
+                if not self.isVideoFormat(path):
+                    token = base64.b64encode(json.dumps({"vodPlayFrom": video["source"], "playUrl": path}, ensure_ascii=False, separators=(",", ":")).encode()).decode()
+                else:
+                    token = path
+                sources.setdefault(source, []).append((video["title"] or "播放") + "$" + token)
+            vod = {
+                "vod_id": str(ids[0]), "vod_name": self._text(self._first(f, 9)),
+                "vod_pic": cover.get("path") or cover.get("thumb", ""),
+                "vod_actor": self._text(self._first(f, 25)), "vod_director": self._text(self._first(f, 12)),
+                "vod_area": self._text(self._first(f, 1)), "vod_year": str(self._first(f, 18, "")),
+                "vod_remarks": self._text(self._first(f, 26)), "vod_content": self._text(self._first(f, 6)),
+                "vod_play_from": "$$$".join(sources.keys()),
+                "vod_play_url": "$$$".join("#".join(v) for v in sources.values())
+            }
+            return {"list": [vod]}
+        except Exception as e:
+            return {"list": [], "error": str(e)}
+
+    def searchContent(self, key, quick, pg="1"):
+        try:
+            raw = self._post("/api/proto/v5/drama/search", self._secure_body({"searchKeys": key, "page": str(pg), "pagesize": "21"}))
+            return {"list": self._parse_drama_page(raw)}
+        except Exception as e:
+            return {"list": [], "error": str(e)}
+
+    def playerContent(self, flag, id, vipFlags):
+        try:
+            if self.isVideoFormat(id):
+                return {"parse": 0, "url": id, "header": {}}
+            params = json.loads(base64.b64decode(id).decode("utf-8"))
+            raw = self._post("/api/proto/v5/videoUsableUrl", self._secure_body(params))
+            f = self._pb_parse(self._api_data(raw))
+            headers = {}
+            for entry in f.get(6, []):
+                ef = self._pb_parse(entry)
+                k, v = self._text(self._first(ef, 1)), self._text(self._first(ef, 2))
+                if k:
+                    headers[k] = v
+            return {"parse": 0, "url": self._text(self._first(f, 1)), "header": headers}
+        except Exception as e:
+            return {"parse": 1, "url": id, "header": {}, "error": str(e)}
+
     def localProxy(self, param):
-        return [200, 'text/plain', '']
+        return [404, "text/plain", "", None]
